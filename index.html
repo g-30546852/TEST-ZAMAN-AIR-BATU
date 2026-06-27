@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>❄️ AI Hand Gesture Quiz - Zaman Air Batu</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core@4.10.0/dist/tfjs-core.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter@4.10.0/dist/tfjs-converter.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl@4.10.0/dist/tfjs-backend-webgl.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* --- VISUAL THEME & ROOT VARIABLES --- */
+        :root {
+            --primary-ice: #e0f7fa;
+            --deep-glacial: linear-gradient(135deg, #0d47a1 0%, #006064 100%);
+            --aurora-glow: linear-gradient(270deg, #00ffcc, #0077ff, #00ffcc);
+            --glass-bg: rgba(255, 255, 255, 0.12);
+            --glass-border: rgba(255, 255, 255, 0.25);
+            --correct-green: #00e676;
+            --wrong-red: #ff1744;
+            --accent-yellow: #ffea00;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: var(--deep-glacial);
+            color: #ffffff;
+        }
+
+        /* --- BACKGROUND SCENERY (Aurora & Snow) --- */
+        #bg-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        /* --- MAIN LAYOUT CONTEXT --- */
+        #app-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            display: grid;
+            grid-template-columns: 1fr;
+            grid-template-rows: auto 1fr auto;
+        }
+
+        @media (min-width: 992px) {
+            #app-container {
+                grid-template-columns: 320px 1fr;
+                grid-template-rows: auto 1fr;
+            }
+        }
+
+        /* --- HEADER & SETTINGS --- */
+        header {
+            grid-column: 1 / -1;
+            padding: 10px 20px;
+            background: rgba(0, 0, 0, 0.3);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid var(--glass-border);
+            z-index: 10;
+        }
+
+        .title-area h1 {
+            font-size: 1.4rem;
+            text-shadow: 0 0 10px rgba(0,255,204,0.6);
+        }
+        .title-area p {
+            font-size: 0.8rem;
+            color: #b0bec5;
+        }
+
+        .controls-bar {
+            display: flex;
+            gap: 10px;
+        }
+
+        .btn-icon {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: all 0.2s;
+        }
+        .btn-icon:hover, .btn-icon:active {
+            background: rgba(255,255,255,0.3);
+            transform: scale(1.05);
+        }
+
+        /* --- AI SIDE PANEL & WEB CAM --- */
+        #ai-panel {
+            background: rgba(5, 25, 50, 0.65);
+            backdrop-filter: blur(10px);
+            border-right: 2px solid var(--glass-border);
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            align-items: center;
+            z-index: 5;
+        }
+
+        #camera-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 260px;
+            aspect-ratio: 4/3;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 3px solid #00e5ff;
+            box-shadow: 0 0 15px rgba(0,229,255,0.4);
+            background: #000;
+        }
+
+        #webcam, #output-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        #webcam.mirror {
+            transform: scaleX(-1);
+        }
+
+        .telemetry-box {
+            width: 100%;
+            background: rgba(0,0,0,0.4);
+            border-radius: 8px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 0.85rem;
+        }
+        .telemetry-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 5px;
+        }
+        .telemetry-val {
+            color: #00ffcc;
+            font-weight: bold;
+        }
+
+        /* --- SYSTEM GESTURE HUD INDICATOR --- */
+        #gesture-hud {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            background: rgba(255,255,255,0.1);
+            padding: 10px 20px;
+            border-radius: 50px;
+            border: 1px solid var(--glass-border);
+            width: 100%;
+            justify-content: center;
+        }
+        #hud-emoji { font-size: 2rem; }
+        #hud-bar-container {
+            width: 100px;
+            height: 8px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        #hud-progress {
+            width: 0%;
+            height: 100%;
+            background: #00ffcc;
+            transition: width 0.1s ease;
+        }
+
+        /* --- GAME WORKSPACE / SCREENS --- */
+        #game-stage {
+            position: relative;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 4;
+            overflow-y: auto;
+        }
+
+        .screen-card {
+            width: 100%;
+            max-width: 750px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border: 2px solid var(--glass-border);
+            border-radius: 24px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+            display: none;
+            animation: slideUp 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            text-align: center;
+        }
+
+        .screen-card.active { display: block; }
+
+        @keyframes slideUp {
+            from { transform: translateY(30px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        /* --- GRAPHIC WRAPPERS --- */
+        .vector-illustration {
+            width: 160px;
+            height: 160px;
+            margin: 15px auto;
+        }
+
+        /* --- QUIZ STYLES --- */
+        .quiz-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        
+        .progress-container {
+            flex-grow: 1;
+            margin: 0 20px;
+            height: 12px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+        #quiz-progress-bar {
+            width: 10%;
+            height: 100%;
+            background: linear-gradient(90deg, #00e5ff, #00ffcc);
+        }
+
+        .timer-wrapper {
+            position: relative;
+            width: 70px;
+            height: 70px;
+        }
+        .timer-svg {
+            transform: rotate(-90deg);
+            width: 70px;
+            height: 70px;
+        }
+        .timer-svg circle {
+            fill: none;
+            stroke-width: 6;
+        }
+        .timer-bg { stroke: rgba(255,255,255,0.2); }
+        .timer-line {
+            stroke: var(--accent-yellow);
+            stroke-dasharray: 200;
+            stroke-dashoffset: 0;
+            transition: stroke-dashoffset 1s linear;
+        }
+        .timer-text {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 1.3rem;
+            font-weight: bold;
+            color: var(--accent-yellow);
+        }
+
+        #question-text {
+            font-size: 1.5rem;
+            margin-bottom: 25px;
+            font-weight: 700;
+            line-height: 1.4;
+        }
+
+        .options-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 15px;
+        }
+        @media(min-width: 576px) {
+            .options-grid { grid-template-columns: 1fr 1fr; }
+        }
+
+        .option-card {
+            background: rgba(255, 255, 255, 0.08);
+            border: 2px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 15px 20px;
+            text-align: left;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            font-size: 1.1rem;
+            position: relative;
+            transition: transform 0.2s, background-color 0.2s;
+        }
+        .option-badge {
+            background: #00b0ff;
+            color: white;
+            font-weight: bold;
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        /* Choice Verification Animations */
+        .option-card.selected {
+            border-color: var(--accent-yellow);
+            box-shadow: 0 0 15px var(--accent-yellow);
+        }
+        .option-card.correct {
+            background: rgba(0, 230, 118, 0.3) !important;
+            border-color: var(--correct-green) !important;
+            animation: glowGreen 0.5s ease infinite alternate;
+        }
+        .option-card.wrong {
+            background: rgba(255, 23, 68, 0.3) !important;
+            border-color: var(--wrong-red) !important;
+        }
+        
+        .shake-animation {
+            animation: shake 0.4s ease-in-out;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-10px); }
+            40%, 80% { transform: translateX(10px); }
+        }
+        @keyframes glowGreen {
+            from { box-shadow: 0 0 5px var(--correct-green); }
+            to { box-shadow: 0 0 20px var(--correct-green); }
+        }
+
+        #feedback-overlay {
+            margin-top: 15px;
+            font-size: 1.6rem;
+            font-weight: bold;
+            min-height: 40px;
+        }
+
+        /* --- LEADERBOARD & REVIEWS --- */
+        .leaderboard-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        .leaderboard-table th, .leaderboard-table td {
+            padding: 10px;
+            border-bottom: 1px solid var(--glass-border);
+            text-align: left;
+        }
+        .leaderboard-table th { color: #00ffcc; }
+
+        /* --- RESPONSIVE STRUCTURING FOR PORTRAIT --- */
+        @media (max-width: 991px) {
+            #app-container {
+                grid-template-rows: auto auto 1fr;
+            }
+            #ai-panel {
+                grid-column: 1 / -1;
+                flex-direction: row;
+                justify-content: space-around;
+                padding: 8px;
+                border-right: none;
+                border-bottom: 2px solid var(--glass-border);
+            }
+            #camera-wrapper {
+                max-width: 110px;
+            }
+            .telemetry-box { display: none; }
+            #gesture-hud { width: auto; flex-grow: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-canvas"></canvas>
+
+    <div id="app-container">
+        
+        <header>
+            <div class="title-area">
+                <h1>❄️ ZAMAN AIR BATU</h1>
+                <p>AI Hand Gesture Quiz Game</p>
+            </div>
+            <div class="controls-bar">
+                <button class="btn-icon" id="btn-sound" title="Pasang/Tutup Bunyi">🔊</button>
+                <button class="btn-icon" id="btn-voice" title="Pasang/Tutup Suara">🗣️</button>
+                <button class="btn-icon" id="btn-camera-toggle" title="Tukar Kamera">🔄</button>
+                <button class="btn-icon" id="btn-fullscreen" title="Skrin Penuh">📺</button>
+            </div>
+        </header>
+
+        <section id="ai-panel">
+            <div id="camera-wrapper">
+                <video id="webcam" autoplay playsinline muted></video>
+                <canvas id="output-canvas"></canvas>
+            </div>
+
+            <div id="gesture-hud">
+                <div id="hud-emoji">✋</div>
+                <div>
+                    <div style="font-size:0.75rem; color:#b0bec5;">Genggam untuk mula</div>
+                    <div id="hud-bar-container"><div id="hud-progress"></div></div>
+                </div>
+            </div>
+
+            <div class="telemetry-box">
+                <div class="telemetry-row"><span>Isyarat:</span><span id="tel-gesture" class="telemetry-val">-</span></div>
+                <div class="telemetry-row"><span>Jari:</span><span id="tel-fingers" class="telemetry-val">0</span></div>
+                <div class="telemetry-row"><span>Ketepatan:</span><span id="tel-conf" class="telemetry-val">0%</span></div>
+                <div class="telemetry-row"><span>Prestasi:</span><span id="tel-fps" class="telemetry-val">0 FPS</span></div>
+            </div>
+        </section>
+
+        <main id="game-stage">
+            
+            <div class="screen-card active" id="screen-splash">
+                <h2 style="font-size: 2.2rem; color: #00e5ff; margin-bottom:10px;">Selamat Datang!</h2>
+                <p style="font-size: 1.1rem; margin-bottom: 20px;">Jawab kuiz sejarah interaktif Tahun 4 menggunakan isyarat tangan anda.</p>
+                
+                <div class="vector-illustration">
+                    <svg viewBox="0 0 100 100" width="100%" height="100%">
+                        <circle cx="50" cy="50" r="40" fill="#263238"/>
+                        <ellipse cx="50" cy="55" rx="25" ry="20" fill="#5d4037"/>
+                        <circle cx="50" cy="40" r="16" fill="#6d4c41"/>
+                        <circle cx="44" cy="38" r="3" fill="#fff"/><circle cx="44" cy="38" r="1.5" fill="#000"/>
+                        <circle cx="56" cy="38" r="3" fill="#fff"/><circle cx="56" cy="38" r="1.5" fill="#000"/>
+                        <path d="M 36 45 Q 26 50 30 62 Q 34 62 38 48 Z" fill="#e0e0e0"/>
+                        <path d="M 64 45 Q 74 50 70 62 Q 66 62 62 48 Z" fill="#e0e0e0"/>
+                        <path d="M 50 44 Q 50 72 42 72 Q 40 68 46 44 Z" fill="#4e342e"/>
+                    </svg>
+                </div>
+
+                <div style="background:rgba(0,0,0,0.3); padding:15px; border-radius:12px; margin-top:20px;">
+                    <p style="color:var(--accent-yellow); font-weight:bold; margin-bottom:5px;">Cara Bermula:</p>
+                    <p>Tunjukkan genggaman tangan ✊ ke kamera untuk masuk ke skrin arahan!</p>
+                </div>
+            </div>
+
+            <div class="screen-card" id="screen-instructions">
+                <h2 style="margin-bottom:15px; color:#00ffcc;">Panduan Isyarat Tangan</h2>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; text-align:left; font-size:0.9rem;">
+                    <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">✊ <b>Genggam:</b> Mula</div>
+                    <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">☝️ <b>1 Jari:</b> Pilihan A</div>
+                    <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">✌️ <b>2 Jari:</b> Pilihan B</div>
+                    <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">🤟 <b>3 Jari:</b> Pilihan C</div>
+                    <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">🖖 <b>4 Jari:</b> Pilihan D</div>
+                    <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">👍 <b>Bagus:</b> Seterusnya</div>
+                </div>
+                <p style="margin-top:25px; font-weight:bold; color:var(--accent-yellow);">Kekalkan isyarat selama 1 saat untuk sahkan pilihan.</p>
+                <p style="margin-top:10px; font-size:0.9rem; color:#b0bec5;">Genggam tangan ✊ sekali lagi untuk MULA BERMAIN!</p>
+            </div>
+
+            <div class="screen-card" id="screen-quiz">
+                <div class="quiz-header">
+                    <div style="font-weight:bold;">Soalan: <span id="question-idx">1</span>/10</div>
+                    <div class="progress-container">
+                        <div id="quiz-progress-bar"></div>
+                    </div>
+                    <div style="font-weight:bold; color:#00ffcc; margin-right:10px;">Skor: <span id="quiz-score">0</span></div>
+                    <div class="timer-wrapper">
+                        <svg class="timer-svg">
+                            <circle class="timer-bg" cx="35" cy="35" r="30"></circle>
+                            <circle class="timer-line" id="timer-circle" cx="35" cy="35" r="30"></circle>
+                        </svg>
+                        <div class="timer-text" id="timer-val">30</div>
+                    </div>
+                </div>
+
+                <div id="question-text">Memuatkan soalan...</div>
+
+                <div class="options-grid">
+                    <div class="option-card" id="opt-A" data-opt="0">
+                        <div class="option-badge">☝️ A</div>
+                        <span class="opt-txt">Pilihan A</span>
+                    </div>
+                    <div class="option-card" id="opt-B" data-opt="1">
+                        <div class="option-badge">✌️ B</div>
+                        <span class="opt-txt">Pilihan B</span>
+                    </div>
+                    <div class="option-card" id="opt-C" data-opt="2">
+                        <div class="option-badge">🤟 C</div>
+                        <span class="opt-txt">Pilihan C</span>
+                    </div>
+                    <div class="option-card" id="opt-D" data-opt="3">
+                        <div class="option-badge">🖖 D</div>
+                        <span class="opt-txt">Pilihan D</span>
+                    </div>
+                </div>
+
+                <div id="feedback-overlay"></div>
+                <div id="next-prompt" style="font-size:0.9rem; color:#b0bec5; visibility:hidden;">Tunjukkan 👍 untuk soalan seterusnya</div>
+            </div>
+
+            <div class="screen-card" id="screen-result">
+                <h2 style="color:#ffea00; font-size:2rem;">Tamat Permainan!</h2>
+                
+                <div class="vector-illustration">
+                    <svg viewBox="0 0 100 100" width="100%" height="100%">
+                        <circle cx="50" cy="50" r="40" fill="#37474f"/>
+                        <circle cx="50" cy="50" r="22" fill="#ffb74d"/>
+                        <polygon points="32,35 42,32 36,20" fill="#e65100"/>
+                        <polygon points="68,35 58,32 64,20" fill="#e65100"/>
+                        <ellipse cx="43" cy="45" rx="3" ry="4" fill="#fff"/><circle cx="43" cy="45" r="1.5" fill="#000"/>
+                        <ellipse cx="57" cy="45" rx="3" ry="4" fill="#fff"/><circle cx="57" cy="45" r="1.5" fill="#000"/>
+                        <polygon points="40,54 44,54 42,70" fill="#fff"/>
+                        <polygon points="56,54 60,54 58,70" fill="#fff"/>
+                        <polygon points="48,50 52,50 50,54" fill="#d84315"/>
+                    </svg>
+                </div>
+
+                <h3 style="font-size:1.6rem; margin:15px 0;">Skor Anda: <span id="final-score" style="color:#00ffcc;">0</span> / 100</h3>
+                
+                <h4 style="text-align:left; color:#b0bec5; margin-top:20px;">Carta Juara Teratas</h4>
+                <table class="leaderboard-table">
+                    <thead>
+                        <tr><th>Kedudukan</th><th>Skor</th><th>Tarikh</th></tr>
+                    </thead>
+                    <tbody id="leaderboard-body">
+                        </tbody>
+                </table>
+
+                <p style="margin-top:20px; font-weight:bold; color:var(--accent-yellow);">Tunjukkan Telapak Tangan 🖐️ untuk main semula!</p>
+            </div>
+
+        </main>
+    </div>
+
+    <script>
+        /* =========================================================================
+         * GAME DATABASE & DATA STRUCTURES
+         * ========================================================================= */
+        const QUESTIONS_DATA = [
+            { q: "Apakah maksud Zaman Air Batu?", a: ["Zaman di mana bumi dilitupi oleh ais tebal", "Zaman dinosaur", "Zaman logam", "Zaman manusia moden"], correct: 0 },
+            { q: "Apakah nama proses pencairan ais?", a: ["Pengglasieran", "Hakisan", "Penyejatan", "Pembekuan"], correct: 0 },
+            { q: "Mengapakah proses pengglasieran berlaku?", a: ["Peningkatan suhu bumi", "Angin kuat", "Gempa bumi", "Hujan lebat"], correct: 0 },
+            { q: "Apakah kesan pencairan ais?", a: ["Paras air laut meningkat", "Paras air laut menurun", "Gunung bertambah tinggi", "Sungai mengering"], correct: 0 },
+            { q: "Apa yang berlaku apabila paras air laut meningkat?", a: ["Daratan berkurang", "Daratan bertambah", "Sungai mengering", "Gunung bertambah tinggi"], correct: 0 },
+            { q: "Mengapakah dataran berkurang pada Epok Holosen?", a: ["Ditenggelami air", "Dilitupi salji", "Dilanda ribut", "Dilitupi pasir"], correct: 0 },
+            { q: "Pada epok manakah suhu bumi paling sejuk?", a: ["Epok Pleistosen", "Epok Holosen", "Epok Jurassic", "Epok Devonian"], correct: 0 },
+            { q: "Pada epok manakah kita berada sekarang?", a: ["Epok Holosen", "Epok Pleistosen", "Epok Triassic", "Epok Jurassic"], correct: 0 },
+            { q: "Apakah ciri mamot yang membolehkannya hidup pada Zaman Air Batu?", a: ["Berbulu tebal", "Bersayap", "Berkaki panjang", "Bernafas dalam air"], correct: 0 },
+            { q: "Mengapakah Smilodon pupus?", a: ["Perubahan suhu bumi", "Gunung berapi", "Diburu dinosaur", "Gempa bumi"], correct: 0 }
+        ];
+
+        /* =========================================================================
+         * STATE MANAGEMENT
+         * ========================================================================= */
+        let gameState = {
+            currentScreen: "splash", // splash, instructions, quiz, result
+            score: 0,
+            currentQuestionIdx: 0,
+            shuffledQuestions: [],
+            selectedOptionMapping: [], // Store mapping indices for answers after shuffling
+            isAnswered: false,
+            timeLeft: 30,
+            timerInterval: null,
+            soundOn: true,
+            voiceOn: true,
+            facingMode: "user", // user or environment
+            fps: 0,
+            lastFrameTime: performance.now()
+        };
+
+        // Stability Tracker Engine
+        let stabilityEngine = {
+            lastGesture: "None",
+            stableCounter: 0,
+            requiredFrames: 25 // Roughly 1 second based on ~25-30 FPS execution
+        };
+
+        /* =========================================================================
+         * SOUND & VOICE SYNTHESIS ENGINE (WEB AUDIO API)
+         * ========================================================================= */
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playTone(freq, type, duration) {
+            if (!gameState.soundOn) return;
+            try {
+                let osc = audioCtx.createOscillator();
+                let gainNode = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                gainNode.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+                osc.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch(e) { console.error(e); }
+        }
+
+        function playCorrectSound() {
+            playTone(523.25, "sine", 0.1); // C5
+            setTimeout(() => playTone(659.25, "sine", 0.1), 80); // E5
+            setTimeout(() => playTone(783.99, "sine", 0.3), 160); // G5
+        }
+
+        function playWrongSound() {
+            playTone(220, "sawtooth", 0.2); // A3
+            setTimeout(() => playTone(147, "sawtooth", 0.4), 150); // D3
+        }
+
+        function speak(text) {
+            if (!gameState.voiceOn) return;
+            window.speechSynthesis.cancel();
+            let utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = "ms-MY"; // Malay standard localization
+            window.speechSynthesis.speak(utterance);
+        }
+
+        /* =========================================================================
+         * ANIMATION EFFECTS (CANVAS SYSTEM GRAPHICS)
+         * ========================================================================= */
+        const bgCanvas = document.getElementById("bg-canvas");
+        const bgCtx = bgCanvas.getContext("2d");
+        let particles = [];
+
+        function resizeCanvas() {
+            bgCanvas.width = window.innerWidth;
+            bgCanvas.height = window.innerHeight;
+        }
+        window.addEventListener("resize", resizeCanvas);
+        resizeCanvas();
+
+        // Create initial particle pool
+        for(let i=0; i<60; i++) {
+            particles.push({
+                x: Math.random() * bgCanvas.width,
+                y: Math.random() * bgCanvas.height,
+                r: Math.random() * 3 + 1,
+                d: Math.random() * 1,
+                speedY: Math.random() * 1 + 0.5,
+                speedX: Math.random() * 0.6 - 0.3
+            });
+        }
+
+        function triggerExplosion() {
+            for(let i=0; i<25; i++) {
+                particles.push({
+                    x: bgCanvas.width / 2 + (Math.random() * 200 - 100),
+                    y: bgCanvas.height / 2 + (Math.random() * 200 - 100),
+                    r: Math.random() * 4 + 2,
+                    speedY: Math.random() * 6 - 3,
+                    speedX: Math.random() * 6 - 3,
+                    life: 30
+                });
+            }
+        }
+
+        function renderAtmosphere() {
+            // Draw Glacial Aurora Backdrop Gradient
+            let gradient = bgCtx.createLinearGradient(0, 0, 0, bgCanvas.height);
+            gradient.addColorStop(0, "#081b33");
+            gradient.addColorStop(0.5, "#0d47a1");
+            gradient.addColorStop(1, "#002f34");
+            bgCtx.fillStyle = gradient;
+            bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+            // Animate environmental snow & explosion crystals
+            bgCtx.fillStyle = "rgba(255, 255, 255, 0.8)";
+            for(let i = 0; i < particles.length; i++) {
+                let p = particles[i];
+                bgCtx.beginPath();
+                bgCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2, true);
+                bgCtx.fill();
+
+                p.y += p.speedY;
+                p.x += p.speedX;
+
+                if (p.life !== undefined) {
+                    p.life--;
+                    if(p.life <= 0) { particles.splice(i, 1); i--; continue; }
+                }
+
+                if(p.y > bgCanvas.height) {
+                    p.y = -10;
+                    p.x = Math.random() * bgCanvas.width;
+                }
+            }
+            requestAnimationFrame(renderAtmosphere);
+        }
+        requestAnimationFrame(renderAtmosphere);
+
+        /* =========================================================================
+         * MEDIAPIPE & COMPUTER VISION CAMERA SETUP
+         * ========================================================================= */
+        const videoElement = document.getElementById("webcam");
+        const outputCanvas = document.getElementById("output-canvas");
+        const canvasCtx = outputCanvas.getContext("2d");
+        let cameraInstance = null;
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.65,
+            minTrackingConfidence: 0.65
+        });
+
+        hands.onResults(onHandResults);
+
+        function startCamera() {
+            if(cameraInstance) { cameraInstance.stop(); }
+            
+            if(gameState.facingMode === "user") {
+                videoElement.classList.add("mirror");
+            } else {
+                videoElement.classList.remove("mirror");
+            }
+
+            cameraInstance = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({ image: videoElement });
+                    calculateFPS();
+                },
+                width: 320,
+                height: 240
+            });
+            cameraInstance.start().catch(err => {
+                document.getElementById("tel-camera").innerText = "Error Akses";
+                console.error("Camera startup error: ", err);
+            });
+        }
+
+        function calculateFPS() {
+            let now = performance.now();
+            gameState.fps = Math.round(1000 / (now - gameState.lastFrameTime));
+            gameState.lastFrameTime = now;
+            document.getElementById("tel-fps").innerText = gameState.fps;
+        }
+
+        /* =========================================================================
+         * ARTIFICIAL INTELLIGENCE GESTURE RECOGNITION ALGORITHM
+         * ========================================================================= */
+        function onHandResults(results) {
+            // Match canvas configurations dynamically
+            outputCanvas.width = videoElement.videoWidth;
+            outputCanvas.height = videoElement.videoHeight;
+            canvasCtx.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                evaluateStableGesture("None", 0, 0);
+                return;
+            }
+
+            // Framework Processing Loop for Single Primary Hand Vector Space
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // Draw basic landmarks overlay natively to reduce computing resources
+            canvasCtx.fillStyle = "#00ffcc";
+            for(let pt of landmarks) {
+                let x = pt.x * outputCanvas.width;
+                let y = pt.y * outputCanvas.height;
+                canvasCtx.beginPath();
+                canvasCtx.arc(x, y, 3, 0, 2*Math.PI);
+                canvasCtx.fill();
+            }
+
+            // Run Rule-Based Spatial Analytics Structure
+            let analysis = identifyGesture(landmarks);
+            evaluateStableGesture(analysis.gesture, analysis.fingerCount, 0.92);
+        }
+
+        function identifyGesture(lm) {
+            // Standard Tracking Indices for Fingertips & Pip Joints
+            const tips = [4, 8, 12, 16, 20];
+            const pips = [3, 6, 10, 14, 18];
+            let openFingers = [false, false, false, false, false];
+
+            // 1. Check Thumb (Based on horizontal relative positioning)
+            // Accounting for mirrored projection matrix
+            if(gameState.facingMode === "user") {
+                openFingers[0] = lm[tips[0]].x < lm[pips[0]].x;
+            } else {
+                openFingers[0] = lm[tips[0]].x > lm[pips[0]].x;
+            }
+
+            // 2. Check Extension States of Index, Middle, Ring, Pinky
+            for (let i = 1; i < 5; i++) {
+                openFingers[i] = lm[tips[i]].y < lm[pips[i]].y;
+            }
+
+            // Count analytical extension total
+            let count = openFingers.filter(Boolean).length;
+
+            // Specialized Structural Mappings
+            // Thumbs Up check (Thumb extended vertically higher than PIP coordinates, others locked)
+            let isThumbUp = lm[4].y < lm[3].y && lm[4].y < lm[8].y && openFingers.slice(1).filter(Boolean).length === 0;
+            
+            // 3-Finger mapping layout adjustment for 🤟 (Thumb, Index, Pinky)
+            let is3FingerSign = openFingers[0] && openFingers[1] && !openFingers[2] && !openFingers[3] && openFingers[4];
+
+            if (count === 0) return { gesture: "Closed Fist", fingerCount: 0 };
+            if (isThumbUp) return { gesture: "Thumbs Up", fingerCount: 1 };
+            if (is3FingerSign || (count === 3 && openFingers[1] && openFingers[2] && openFingers[3])) return { gesture: "3 Fingers", fingerCount: 3 };
+            if (count === 1 && openFingers[1]) return { gesture: "1 Finger", fingerCount: 1 };
+            if (count === 2 && openFingers[1] && openFingers[2]) return { gesture: "2 Fingers", fingerCount: 2 };
+            if (count === 4 && !openFingers[0]) return { gesture: "4 Fingers", fingerCount: 4 };
+            if (count === 5) return { gesture: "Open Palm", fingerCount: 5 };
+
+            return { gesture: "Unknown", fingerCount: count };
+        }
+
+        function evaluateStableGesture(gesture, count, confidence) {
+            // Update live monitoring data display fields
+            document.getElementById("tel-gesture").innerText = gesture;
+            document.getElementById("tel-fingers").innerText = count;
+            document.getElementById("tel-conf").innerText = gesture !== "None" ? Math.round(confidence * 100) + "%" : "0%";
+
+            let mappedEmoji = "✋";
+            if(gesture === "Closed Fist") mappedEmoji = "✊";
+            if(gesture === "1 Finger") mappedEmoji = "☝️";
+            if(gesture === "2 Fingers") mappedEmoji = "✌️";
+            if(gesture === "3 Fingers") mappedEmoji = "🤟";
+            if(gesture === "4 Fingers") mappedEmoji = "🖖";
+            if(gesture === "Thumbs Up") mappedEmoji = "👍";
+            if(gesture === "Open Palm") mappedEmoji = "🖐️";
+            document.getElementById("hud-emoji").innerText = mappedEmoji;
+
+            if (gesture === "Unknown" || gesture === "None") {
+                stabilityEngine.stableCounter = 0;
+                document.getElementById("hud-progress").style.width = "0%";
+                return;
+            }
+
+            if (gesture === stabilityEngine.lastGesture) {
+                stabilityEngine.stableCounter++;
+            } else {
+                stabilityEngine.stableCounter = 0;
+                stabilityEngine.lastGesture = gesture;
+            }
+
+            let percentage = (stabilityEngine.stableCounter / stabilityEngine.requiredFrames) * 100;
+            document.getElementById("hud-progress").style.width = Math.min(percentage, 100) + "%";
+
+            if (stabilityEngine.stableCounter >= stabilityEngine.requiredFrames) {
+                stabilityEngine.stableCounter = 0; // Reset after processing execution state
+                document.getElementById("hud-progress").style.width = "0%";
+                executeGestureAction(gesture);
+            }
+        }
+
+        /* =========================================================================
+         * SYSTEM WORKFLOW / GAME ARCHITECTURE LOGIC
+         * ========================================================================= */
+        function switchScreen(screenId) {
+            gameState.currentScreen = screenId;
+            document.querySelectorAll(".screen-card").forEach(card => card.classList.remove("active"));
+            document.getElementById("screen-" + screenId).classList.add("active");
+            
+            // Context specific voice directives
+            if (screenId === "splash") {
+                speak("Selamat datang ke Kuiz Zaman Air Batu. Tunjukkan genggaman tangan untuk mula.");
+            } else if (screenId === "instructions") {
+                speak("Sila fahami isyarat pilihan jawapan anda. Genggam tangan sekali lagi untuk bermain.");
+            } else if (screenId === "result") {
+                speak(`Kuiz tamat. Skor penuh anda ialah ${gameState.score} mata. Tunjukkan telapak tangan untuk main semula.`);
+                renderLeaderboard();
+            }
+        }
+
+        function executeGestureAction(gesture) {
+            if (gameState.currentScreen === "splash" && gesture === "Closed Fist") {
+                switchScreen("instructions");
+            } 
+            else if (gameState.currentScreen === "instructions" && gesture === "Closed Fist") {
+                initiateNewQuizCycle();
+            } 
+            else if (gameState.currentScreen === "quiz" && !gameState.isAnswered) {
+                if (gesture === "1 Finger") verifyUserSelection(0);
+                if (gesture === "2 Fingers") verifyUserSelection(1);
+                if (gesture === "3 Fingers") verifyUserSelection(2);
+                if (gesture === "4 Fingers") verifyUserSelection(3);
+            } 
+            else if (gameState.currentScreen === "quiz" && gameState.isAnswered && gesture === "Thumbs Up") {
+                advanceToNextQuestion();
+            } 
+            else if (gameState.currentScreen === "result" && gesture === "Open Palm") {
+                switchScreen("splash");
+            }
+        }
+
+        function initiateNewQuizCycle() {
+            gameState.score = 0;
+            gameState.currentQuestionIdx = 0;
+            // Complete deep copy cloning and robust randomization mechanics
+            gameState.shuffledQuestions = JSON.parse(JSON.stringify(QUESTIONS_DATA))
+                .sort(() => Math.random() - 0.5);
+            
+            switchScreen("quiz");
+            presentQuestion();
+        }
+
+        function presentQuestion() {
+            gameState.isAnswered = false;
+            gameState.timeLeft = 30;
+            document.getElementById("next-prompt").style.visibility = "hidden";
+            document.getElementById("feedback-overlay").innerText = "";
+            
+            let qData = gameState.shuffledQuestions[gameState.currentQuestionIdx];
+            document.getElementById("question-idx").innerText = gameState.currentQuestionIdx + 1;
+            document.getElementById("quiz-score").innerText = gameState.score;
+            document.getElementById("question-text").innerText = qData.q;
+            
+            // Update percentage bar metrics
+            document.getElementById("quiz-progress-bar").style.width = ((gameState.currentQuestionIdx + 1) / 10 * 100) + "%";
+
+            // Map and shuffle choice layout indexes array
+            let indices = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+            gameState.selectedOptionMapping = indices;
+
+            const cards = ["opt-A", "opt-B", "opt-C", "opt-D"];
+            cards.forEach((id, index) => {
+                let mappedIdx = indices[index];
+                let cardEl = document.getElementById(id);
+                cardEl.querySelector(".opt-txt").innerText = qData.a[mappedIdx];
+                cardEl.className = "option-card"; // Clear validation states safely
+            });
+
+            speak(qData.q);
+            launchQuestionCountdownTimer();
+        }
+
+        function launchQuestionCountdownTimer() {
+            clearInterval(gameState.timerInterval);
+            const timerCircle = document.getElementById("timer-circle");
+            
+            gameState.timerInterval = setInterval(() => {
+                gameState.timeLeft--;
+                document.getElementById("timer-val").innerText = gameState.timeLeft;
+                
+                // Track SVG Radial Animation Ring
+                let offset = (200 - (200 * gameState.timeLeft / 30));
+                timerCircle.style.strokeDashoffset = offset;
+
+                if (gameState.timeLeft <= 0) {
+                    clearInterval(gameState.timerInterval);
+                    handleTimeOutExhaustion();
+                }
+            }, 1000);
+        }
+
+        function verifyUserSelection(uiCardIndex) {
+            gameState.isAnswered = true;
+            clearInterval(gameState.timerInterval);
+            
+            let originalIndex = gameState.selectedOptionMapping[uiCardIndex];
+            let qData = gameState.shuffledQuestions[gameState.currentQuestionIdx];
+            const cardIds = ["opt-A", "opt-B", "opt-C", "opt-D"];
+            let chosenCard = document.getElementById(cardIds[uiCardIndex]);
+
+            if (originalIndex === qData.correct) {
+                gameState.score += 10;
+                chosenCard.classList.add("correct");
+                document.getElementById("feedback-overlay").innerHTML = "<span style='color:var(--correct-green);'>✅ Betul!</span>";
+                playCorrectSound();
+                triggerExplosion();
+                speak("Betul!");
+            } else {
+                chosenCard.classList.add("wrong");
+                document.getElementById("feedback-overlay").innerHTML = "<span style='color:var(--wrong-red);'>❌ Salah!</span>";
+                document.getElementById("screen-quiz").classList.add("shake-animation");
+                setTimeout(() => document.getElementById("screen-quiz").classList.remove("shake-animation"), 400);
+                playWrongSound();
+                speak("Salah.");
+
+                // Map target highlighted selection block showing proper response directly
+                let correctUiIdx = gameState.selectedOptionMapping.indexOf(qData.correct);
+                document.getElementById(cardIds[correctUiIdx]).classList.add("correct");
+            }
+
+            document.getElementById("quiz-score").innerText = gameState.score;
+            document.getElementById("next-prompt").style.visibility = "visible";
+        }
+
+        function handleTimeOutExhaustion() {
+            gameState.isAnswered = true;
+            document.getElementById("feedback-overlay").innerHTML = "<span style='color:var(--accent-yellow);'>⏰ Masa Tamat!</span>";
+            playWrongSound();
+            speak("Masa tamat.");
+
+            let qData = gameState.shuffledQuestions[gameState.currentQuestionIdx];
+            const cardIds = ["opt-A", "opt-B", "opt-C", "opt-D"];
+            let correctUiIdx = gameState.selectedOptionMapping.indexOf(qData.correct);
+            document.getElementById(cardIds[correctUiIdx]).classList.add("correct");
+
+            document.getElementById("next-prompt").style.visibility = "visible";
+        }
+
+        function advanceToNextQuestion() {
+            gameState.currentQuestionIdx++;
+            if (gameState.currentQuestionIdx < 10) {
+                presentQuestion();
+            } else {
+                saveLeaderboardRecord(gameState.score);
+                switchScreen("result");
+            }
+        }
+
+        /* =========================================================================
+         * PERSISTENT STORAGE - LOCALSTORAGE LEADERBOARD
+         * ========================================================================= */
+        function saveLeaderboardRecord(finalScore) {
+            let history = JSON.parse(localStorage.getItem("zaman_air_batu_scores")) || [];
+            history.push({ score: finalScore, date: new Date().toLocaleDateString("ms-MY") });
+            history.sort((a, b) => b.score - a.score);
+            localStorage.setItem("zaman_air_batu_scores", JSON.stringify(history.slice(0, 5)));
+        }
+
+        function renderLeaderboard() {
+            let history = JSON.parse(localStorage.getItem("zaman_air_batu_scores")) || [];
+            let tbody = document.getElementById("leaderboard-body");
+            tbody.innerHTML = "";
+            document.getElementById("final-score").innerText = gameState.score;
+
+            if(history.length === 0) {
+                tbody.innerHTML = "<tr><td colspan='3' style='text-align:center;'>Tiada rekod lagi.</td></tr>";
+                return;
+            }
+
+            history.forEach((row, idx) => {
+                let tr = document.createElement("tr");
+                tr.innerHTML = `<td>🥇 ${idx + 1}</td><td>${row.score} / 100</td><td>${row.date}</td>`;
+                tbody.appendChild(tr);
+            });
+        }
+
+        /* =========================================================================
+         * INTERFACE CONTROLS & EVENT BINDINGS
+         * ========================================================================= */
+        document.getElementById("btn-sound").addEventListener("click", () => {
+            gameState.soundOn = !gameState.soundOn;
+            document.getElementById("btn-sound").innerText = gameState.soundOn ? "🔊" : "🔇";
+        });
+
+        document.getElementById("btn-voice").addEventListener("click", () => {
+            gameState.voiceOn = !gameState.voiceOn;
+            document.getElementById("btn-voice").innerText = gameState.voiceOn ? "🗣️" : "🤫";
+        });
+
+        document.getElementById("btn-camera-toggle").addEventListener("click", () => {
+            gameState.facingMode = (gameState.facingMode === "user") ? "environment" : "user";
+            startCamera();
+        });
+
+        document.getElementById("btn-fullscreen").addEventListener("click", () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => console.error(err));
+            } else {
+                document.exitFullscreen();
+            }
+        });
+
+        // Initialize execution setup after content rendering cycle complete
+        window.addEventListener("DOMContentLoaded", () => {
+            startCamera();
+            switchScreen("splash");
+        });
+    </script>
+</body>
+</html>
